@@ -1,0 +1,214 @@
+@import "tailwindcss";
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+/* Semantic colours switch with the theme; utilities: bg-bg, text-ink, border-line, bg-accent/10... */
+@theme inline {
+  --font-sans: var(--font-geist-sans), ui-sans-serif, system-ui, sans-serif;
+  --font-mono: var(--font-geist-mono), ui-monospace, SFMono-Regular, monospace;
+  --font-serif: var(--font-geist-serif), ui-serif, Georgia, serif;
+  --color-bg: var(--bg);
+  --color-surface: var(--surface);
+  --color-raised: var(--raised);
+  --color-ink: var(--ink);
+  --color-muted: var(--muted);
+  --color-line: var(--line);
+  --color-accent: var(--accent);
+  --color-accent-ink: var(--accent-ink);
+}
+
+/* Source colours: the same in both themes. */
+@theme {
+  --color-src-cv: #c98a1b;
+  --color-src-linkedin: #2a7fc9;
+  --color-src-github: #7c5cf0;
+  --color-src-letter: #d4466c;
+  --color-src-doc: #23946a;
+  --animate-rise: rise 0.5s cubic-bezier(0.2, 0.7, 0.2, 1) both;
+
+  @keyframes rise {
+    from {
+      opacity: 0;
+      transform: translateY(6px);
+    }
+    to {
+      opacity: 1;
+      transform: none;
+    }
+  }
+}
+
+:root {
+  --bg: #f6f1e9;
+  --surface: #fffcf7;
+  --raised: #ece4d8;
+  --ink: #221f1c;
+  --muted: #6b625a;
+  --line: rgb(34 31 28 / 0.11);
+  --accent: #c81e1e;
+  --accent-ink: #fff8f7;
+  color-scheme: light;
+}
+
+.dark {
+  --bg: #12110f;
+  --surface: #1b1916;
+  --raised: #26231f;
+  --ink: #f2ece3;
+  --muted: #a1978b;
+  --line: rgb(242 236 227 / 0.11);
+  --accent: #ff4040;
+  --accent-ink: #1a0a0a;
+  color-scheme: dark;
+}
+
+@layer base {
+  body {
+    background-image:
+      radial-gradient(56rem 28rem at 88% -12%, color-mix(in oklab, var(--accent) 13%, transparent), transparent 70%),
+      radial-gradient(44rem 26rem at -12% 6%, color-mix(in oklab, var(--color-src-github) 8%, transparent), transparent 70%);
+    background-attachment: fixed;
+    background-repeat: no-repeat;
+  }
+
+  /* film grain */
+  body::after {
+    content: "";
+    position: fixed;
+    inset: 0;
+    z-index: 100;
+    pointer-events: none;
+    opacity: 0.045;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+  }
+
+  ::selection {
+    background: color-mix(in oklab, var(--accent) 28%, transparent);
+  }
+
+  :focus-visible {
+    outline-color: var(--accent);
+  }
+}
+
+@layer components {
+  .answer {
+    line-height: 1.72;
+    overflow-wrap: anywhere;
+  }
+  .answer > * + * {
+    margin-top: 0.8em;
+  }
+  .answer :is(h1, h2, h3, h4) {
+    font-weight: 600;
+    letter-spacing: -0.01em;
+    margin-top: 1.25em;
+  }
+  .answer h1 {
+    font-size: 1.3em;
+  }
+  .answer h2 {
+    font-size: 1.15em;
+  }
+  .answer ul {
+    list-style: disc;
+    padding-left: 1.3em;
+  }
+  .answer ol {
+    list-style: decimal;
+    padding-left: 1.45em;
+  }
+  .answer li + li {
+    margin-top: 0.3em;
+  }
+  .answer li > :is(ul, ol) {
+    margin-top: 0.3em;
+  }
+  .answer li::marker {
+    color: var(--muted);
+  }
+  .answer strong {
+    font-weight: 620;
+  }
+  .answer a:not([href^="#"]) {
+    color: var(--accent);
+    text-decoration: underline;
+    text-decoration-thickness: 1px;
+    text-underline-offset: 3px;
+  }
+  .answer code {
+    font-family: var(--font-mono);
+    font-size: 0.86em;
+    background: var(--raised);
+    padding: 0.1em 0.35em;
+    border-radius: 0.35em;
+  }
+  .answer pre {
+    background: var(--raised);
+    padding: 0.9em 1em;
+    border-radius: 0.8em;
+    overflow-x: auto;
+  }
+  .answer pre code {
+    background: none;
+    padding: 0;
+  }
+  .answer table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 0.93em;
+  }
+  .answer :is(th, td) {
+    border-bottom: 1px solid var(--line);
+    padding: 0.45em 0.6em;
+    text-align: left;
+  }
+  .answer blockquote {
+    border-left: 3px solid var(--line);
+    padding-left: 1em;
+    color: var(--muted);
+  }
+
+  /* streaming caret after the last text block */
+  .streaming > :last-child:not(ul, ol, pre, table)::after,
+  .streaming > :is(ul, ol):last-child > li:last-child::after {
+    content: "";
+    display: inline-block;
+    width: 0.5em;
+    height: 1.05em;
+    margin-left: 0.15em;
+    vertical-align: -0.15em;
+    border-radius: 2px;
+    background: var(--accent);
+    animation: caret 1s steps(1) infinite;
+  }
+
+  .shimmer {
+    background: linear-gradient(90deg, var(--ink) 0%, var(--muted) 40%, var(--ink) 80%) 0 0 / 200% 100%;
+    background-clip: text;
+    color: transparent;
+    animation: shimmer 1.8s linear infinite;
+  }
+}
+
+@keyframes caret {
+  50% {
+    opacity: 0;
+  }
+}
+
+@keyframes shimmer {
+  to {
+    background-position: -200% 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  ::before,
+  ::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

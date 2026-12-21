@@ -1,0 +1,60 @@
+[project]
+name = "askmycv"
+version = "2.0.0"
+description = "GraphRAG assistant that answers questions about a professional profile built from LinkedIn, GitHub and local documents."
+requires-python = ">=3.12"
+dependencies = [
+    "fastapi>=0.168",
+    "uvicorn[standard]>=0.58",
+    "openai>=3.74",
+    "azure-identity>=1.27",
+    "azure-storage-blob>=12.31",
+    "azure-monitor-opentelemetry>=1.8",
+    "numpy>=2.3",
+    "pydantic>=2.14",
+    "pydantic-settings>=2.16",
+    "httpx>=0.29",
+]
+
+[project.optional-dependencies]
+# Only needed to build the knowledge bundle (not shipped in the runtime image).
+ingest = [
+    "pymupdf>=2.3",
+    "python-docx>=1.2",
+    "pyyaml>=6.0",
+]
+
+[project.scripts]
+askmycv = "askmycv.cli:main"
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2",
+    "pytest-asyncio>=1.5",
+    "ruff>=0.17",
+]
+
+[build-system]
+requires = ["uv_build>=0.11,<0.12"]
+build-backend = "uv_build"
+
+[tool.uv.build-backend]
+module-root = ""
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 110
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "ASYNC"]
+# `ruff format` keeps code within line-length; prompts are long strings on purpose.
+ignore = ["E501"]
+
+[tool.ruff.lint.per-file-ignores]
+# batch ingestion reads local files on purpose; the API never does
+"askmycv/{connectors,ingest}/*" = ["ASYNC240"]

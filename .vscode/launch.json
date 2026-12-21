@@ -2,20 +2,41 @@
   "version": "0.2.0",
   "configurations": [
     {
-      "name": "Debug FastAPI (uvicorn)",
-      "type": "python",
+      "name": "API (uvicorn, port 8000)",
+      "type": "debugpy",
       "request": "launch",
       "module": "uvicorn",
-      "args": [
-        "app:app",
-        "--reload",
-        "--host", "0.0.0.0",
-        "--port", "5005",
-        "--log-level", "debug"
-      ],
-      "jinja": true,
+      "cwd": "${workspaceFolder}/backend",
+      "python": "${workspaceFolder}/backend/.venv/bin/python",
+      "args": ["askmycv.api:create_app", "--factory", "--reload", "--port", "8000"],
       "justMyCode": false
+    },
+    {
+      "name": "Ingest",
+      "type": "debugpy",
+      "request": "launch",
+      "module": "askmycv.cli",
+      "cwd": "${workspaceFolder}/backend",
+      "python": "${workspaceFolder}/backend/.venv/bin/python",
+      "args": ["ingest"],
+      "justMyCode": false
+    },
+    {
+      "name": "Ingest (dry run)",
+      "type": "debugpy",
+      "request": "launch",
+      "module": "askmycv.cli",
+      "cwd": "${workspaceFolder}/backend",
+      "python": "${workspaceFolder}/backend/.venv/bin/python",
+      "args": ["ingest", "--dry-run"],
+      "justMyCode": false
+    },
+    {
+      "name": "Web (next dev, port 3000)",
+      "type": "node-terminal",
+      "request": "launch",
+      "cwd": "${workspaceFolder}/web",
+      "command": "npm run dev"
     }
   ]
 }
-  

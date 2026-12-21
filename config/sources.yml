@@ -1,0 +1,27 @@
+# AskMyCv sources.
+# Review what will be ingested (no LLM calls):  cd backend && uv run askmycv ingest --dry-run
+person: Simone Bitti
+
+github:
+  username: simonebittidev
+  include_forks: false
+  # Only public repositories are read: private ones are never ingested.
+  exclude: []
+
+linkedin:
+  # The official export ZIP (LinkedIn > Settings > Data privacy > Get a copy of your data)
+  # and/or the profile PDF (Profile > More > Save to PDF).
+  # With LINKEDIN_ACCESS_TOKEN set, the Member Data Portability API is read as well.
+  path: data/sources/linkedin
+
+documents:
+  # CV, cover letters, certificates, portfolio: .pdf, .docx, .md, .txt (subfolders allowed).
+  path: data/sources/documents
+  # Offered for download at /api/cv. Remove to disable the download.
+  public_cv: simone-bitti-cv.pdf
+
+privacy:
+  # Cover letters: the company and people they are addressed to are replaced with placeholders.
+  anonymize_letter_recipients: true
+  redact_phone_numbers: true
+  shareable_contacts: [email, linkedin, github, website]
