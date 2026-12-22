@@ -231,6 +231,8 @@ _ALIASES = {
     "next.js": "nextjs",
     "node": "node.js",
     "nodejs": "node.js",
+    "html5": "html",
+    "css3": "css",
 }
 
 

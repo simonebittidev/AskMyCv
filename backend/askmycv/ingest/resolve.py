@@ -2,8 +2,9 @@
 
 1. Exact pass: mentions with the same normalized name ("K8s" / "Kubernetes") merge; the
    entity takes the majority type across mentions.
-2. Semantic pass: entities of the same type whose name embeddings are very similar
-   (cosine >= 0.92) merge, unless their names carry different version numbers.
+2. LLM pass: the model reads the whole entity list and groups the names of one thing that no
+   spelling rule catches (acronyms, translations, repository slugs, vendor prefixes). Names
+   with contradicting version numbers never merge.
 3. The profile subject is anchored: every mention of the person collapses into one node.
 Relations are re-mapped to the merged entities and re-validated against the ontology.
 """
@@ -12,9 +13,9 @@ from __future__ import annotations
 
 import re
 from collections import Counter, defaultdict
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 
-import numpy as np
 from pydantic import BaseModel
 
 from ..knowledge import Entity, Relation
@@ -36,16 +37,26 @@ class ExtractedRelation(BaseModel):
     period: str | None
 
 
+class SameEntity(BaseModel):
+    name: str
+    ids: list[int]
+
+
+class Duplicates(BaseModel):
+    groups: list[SameEntity]
+
+
 @dataclass
 class _Group:
     names: Counter[str] = field(default_factory=Counter)
     types: Counter[str] = field(default_factory=Counter)
     descriptions: list[str] = field(default_factory=list)
     chunk_ids: list[str] = field(default_factory=list)
+    preferred: str | None = None
 
     @property
     def name(self) -> str:
-        return self.names.most_common(1)[0][0]
+        return self.preferred or self.names.most_common(1)[0][0]
 
     @property
     def type(self) -> str:
@@ -63,16 +74,15 @@ class ResolvedGraph:
     entities: list[Entity]
     relations: list[Relation]
     chunk_entities: dict[str, list[str]]
-    entity_vectors: np.ndarray
     subject_id: str | None
 
 
 class EntityResolver:
-    def __init__(self, subject: str, threshold: float = 0.92) -> None:
+    def __init__(self, subject: str) -> None:
         self.subject = subject
         self.subject_keys = {normalize_name(subject), normalize_name(subject.split()[0])}
-        self.threshold = threshold
         self._groups: dict[str, _Group] = defaultdict(_Group)
+        self._merged_into: dict[str, str] = {}
         self._relations: list[tuple[str, ExtractedRelation]] = []
         self._chunk_keys: dict[str, set[str]] = defaultdict(set)
 
@@ -94,71 +104,55 @@ class EntityResolver:
             self._chunk_keys[chunk_id].add(key)
         self._relations += [(chunk_id, r) for r in relations]
 
-    def names(self) -> list[str]:
-        """Names to embed for the semantic pass, aligned with the internal group order."""
-        return [group.name for group in self._groups.values()]
+    def listing(self) -> str:
+        """The entities found so far, one per line: "id | type | name | description"."""
+        rows = [
+            (group.type, group.name, i, _merge_descriptions(group.descriptions, limit=200))
+            for i, (key, group) in enumerate(self._groups.items())
+            if key != "@subject"
+        ]
+        rows.sort(key=lambda row: (row[0], row[1].casefold()))
+        return "\n".join(f"{i} | {type_} | {name} | {text}" for type_, name, i, text in rows)
 
-    def build(self, name_vectors: np.ndarray | None) -> ResolvedGraph:
+    def merge(self, duplicates: list[SameEntity]) -> None:
+        """Merge the groups of entities, by `listing` id, that are the same thing."""
         keys = list(self._groups)
-        parent = list(range(len(keys)))
+        for duplicate in duplicates:
+            found = {self._root(keys[i]) for i in duplicate.ids if 0 <= i < len(keys)} - {"@subject"}
+            versions = [_versions(self._groups[key].names) for key in found]
+            if len(found) < 2 or not all(v <= max(versions, key=len) for v in versions):
+                continue
+            keep, *others = sorted(found, key=lambda key: (-len(self._groups[key].chunk_ids), key))
+            group = self._groups[keep]
+            for key in others:
+                group.absorb(self._groups.pop(key))
+                self._merged_into[key] = keep
+            if duplicate.name in group.names:
+                group.preferred = duplicate.name
 
-        def find(i: int) -> int:
-            while parent[i] != i:
-                parent[i] = parent[parent[i]]
-                i = parent[i]
-            return i
+    def _root(self, key: str) -> str:
+        while key in self._merged_into:
+            key = self._merged_into[key]
+        return key
 
-        if name_vectors is not None and len(keys) > 1:
-            by_type: dict[str, list[int]] = defaultdict(list)
-            for i, key in enumerate(keys):
-                if key != "@subject":
-                    by_type[self._groups[key].type].append(i)
-            for members in by_type.values():
-                if len(members) < 2:
-                    continue
-                vectors = name_vectors[members]
-                similarity = vectors @ vectors.T
-                for a in range(len(members)):
-                    for b in range(a + 1, len(members)):
-                        i, j = members[a], members[b]
-                        if similarity[a, b] >= self.threshold and _same_versions(
-                            self._groups[keys[i]].name, self._groups[keys[j]].name
-                        ):
-                            ri, rj = find(i), find(j)
-                            if ri != rj:
-                                keep, drop = (
-                                    (ri, rj)
-                                    if len(self._groups[keys[ri]].chunk_ids)
-                                    >= len(self._groups[keys[rj]].chunk_ids)
-                                    else (rj, ri)
-                                )
-                                parent[drop] = keep
-
-        merged: dict[int, _Group] = {}
-        for i, key in enumerate(keys):
-            root = find(i)
-            if root not in merged:
-                merged[root] = _Group()
-            merged[root].absorb(self._groups[key])
-
+    def build(self) -> ResolvedGraph:
         # stable ids: subject first, then by number of mentions
         ordered = sorted(
-            merged, key=lambda r: (keys[r] != "@subject", -len(merged[r].chunk_ids), merged[r].name.lower())
+            self._groups.items(),
+            key=lambda item: (item[0] != "@subject", -len(item[1].chunk_ids), item[1].name.lower()),
         )
-        entity_of_root = {root: f"e{n:04d}" for n, root in enumerate(ordered)}
-        entity_of_key = {key: entity_of_root[find(i)] for i, key in enumerate(keys)}
+        entity_of_key = {key: f"e{n:04d}" for n, (key, _) in enumerate(ordered)}
+        entity_of_key |= {key: entity_of_key[self._root(key)] for key in self._merged_into}
 
         entities: list[Entity] = []
-        for root in ordered:
-            group = merged[root]
-            names = [n for n, _ in group.names.most_common()]
+        for key, group in ordered:
             entities.append(
                 Entity(
-                    id=entity_of_root[root],
-                    name=names[0],
+                    id=entity_of_key[key],
+                    name=group.name,
                     type=group.type,
                     description=_merge_descriptions(group.descriptions),
-                    aliases=names[1:6],
+                    aliases=[n for n, _ in group.names.most_common() if n != group.name],
                     chunk_ids=sorted(set(group.chunk_ids)),
                 )
             )
@@ -168,13 +162,7 @@ class EntityResolver:
             chunk: sorted({entity_of_key[k] for k in chunk_keys})
             for chunk, chunk_keys in self._chunk_keys.items()
         }
-        dims = name_vectors.shape[1] if name_vectors is not None and len(name_vectors) else 0
-        vectors = np.zeros((len(entities), dims), dtype=np.float32)
-        if dims:
-            for position, root in enumerate(ordered):
-                vectors[position] = name_vectors[root]
-        subject_id = entity_of_key.get("@subject")
-        return ResolvedGraph(entities, relations, chunk_entities, vectors, subject_id)
+        return ResolvedGraph(entities, relations, chunk_entities, entity_of_key.get("@subject"))
 
     def _map_relations(self, entity_of_key: dict[str, str], by_id: dict[str, Entity]) -> list[Relation]:
         merged: dict[tuple[str, str, str], Relation] = {}
@@ -209,11 +197,12 @@ class EntityResolver:
         return entity_of_key.get("@subject" if key in self.subject_keys else key)
 
 
-_DIGITS = re.compile(r"\d+")
+_NUMBER = re.compile(r"\d+(?:\.\d+)*")
 
 
-def _same_versions(a: str, b: str) -> bool:
-    return set(_DIGITS.findall(a)) == set(_DIGITS.findall(b))
+def _versions(names: Iterable[str]) -> frozenset[str]:
+    """Version numbers in the names; "2.0" counts as "2"."""
+    return frozenset(n.removesuffix(".0") for name in names for n in _NUMBER.findall(name))
 
 
 def _merge_descriptions(descriptions: list[str], limit: int = 500) -> str:

@@ -44,6 +44,7 @@ The 2026 version changes how each step runs:
 | | v1 | v2 |
 |---|---|---|
 | Sources | CV PDF, GitHub READMEs | LinkedIn, all public GitHub repositories, local documents |
+| Entity resolution | Exact names, then name embeddings | Exact names, then one LLM call over the whole entity list |
 | Store | Neo4j Aura | One knowledge bundle in Blob Storage, in-memory index, hot reload |
 | Retrieval | Vector + full-text + Cypher | Dense + BM25 + entity hints, RRF fusion, graph expansion |
 | Chunks | Raw text | Contextual chunks: an LLM situates each chunk in its document |

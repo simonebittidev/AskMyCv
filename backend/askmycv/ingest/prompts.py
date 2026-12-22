@@ -56,6 +56,28 @@ Rules:
 
 {ontology}"""
 
+RESOLVE_ENTITIES = """You deduplicate the knowledge graph about the professional profile of {person}. You get every entity on one line: id | type | name | description.
+
+The sources often name the same thing in different ways. Return one group for each thing that appears under two or more ids:
+- ids: all the ids of that thing.
+- name: the best of their names, copied exactly: the full official name, in English when there is one ("Visual Studio Code" rather than "VS Code", a project's name rather than its repository slug).
+
+Group:
+- spelling, spacing, singular and plural variants, and translations;
+- an acronym and its expansion;
+- a name with and without its vendor, its legal form or a generic last word ("SQL Server" and "Microsoft SQL Server", "Singleton" and "Singleton pattern");
+- a repository and the project it contains;
+- the same employer, school, job, course or place described by two sources.
+
+Keep apart:
+- versions, sizes and generations of a product;
+- a product and its vendor, API, SDK, module, extension or hosted service ("OpenAI" and "OpenAI API", "Neo4j" and "Neo4j Aura");
+- a concept and a special case or an application of it ("testing" and "unit testing");
+- two companies, even when one merged with or bought the other;
+- things that are only related, similar or used together.
+
+Check the whole list, also across types. When you are not sure, keep the entities apart: a wrong merge does more harm than a duplicate."""
+
 SYNTHESIZE_PROFILE = """You build the structured profile of {person} from their sources: LinkedIn records, CV text, other documents and GitHub projects. Today is {today}.
 
 Rules:

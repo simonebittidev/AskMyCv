@@ -3,9 +3,10 @@ from __future__ import annotations
 from pathlib import Path
 
 import numpy as np
+import pytest
 
 from askmycv import config
-from askmycv.ingest.resolve import EntityResolver, ExtractedEntity, ExtractedRelation
+from askmycv.ingest.resolve import EntityResolver, ExtractedEntity, ExtractedRelation, SameEntity
 from askmycv.knowledge import KnowledgeBase, read_bundle, write_bundle
 from askmycv.ontology import is_allowed
 from askmycv.store import KnowledgeStore
@@ -52,12 +53,18 @@ def test_normalize_name_aliases() -> None:
     assert normalize_name("K8s") == normalize_name("Kubernetes") or normalize_name("K8s") == "kubernetes"
     assert normalize_name(".NET") == normalize_name("dotnet") == ".net"
     assert normalize_name("Azure-DevOps") == "azure devops"
+    assert normalize_name("HTML5") == normalize_name("html")
 
 
 def test_ontology_rejects_invalid_patterns() -> None:
     assert is_allowed("Person", "WORKS_AT", "Organization")
     assert not is_allowed("Organization", "WORKS_AT", "Person")
     assert is_allowed("PersonalProject", "USES", "CloudService")
+
+
+def listing_ids(resolver: EntityResolver) -> dict[str, int]:
+    rows = [line.split(" | ") for line in resolver.listing().splitlines()]
+    return {name: int(i) for i, _, name, _ in rows}
 
 
 def test_resolver_merges_mentions_anchors_subject_and_validates_relations() -> None:
@@ -99,11 +106,10 @@ def test_resolver_merges_mentions_anchors_subject_and_validates_relations() -> N
             )
         ],
     )
-    names = resolver.names()
-    vectors = fake_vectors(names)
-    # force "Vodafone Italia" to look identical to "Vodafone" for the semantic pass
-    vectors[names.index("Vodafone Italia")] = vectors[names.index("Vodafone")]
-    graph = resolver.build(vectors)
+    ids = listing_ids(resolver)
+    assert "Simone Bitti" not in ids  # the subject is anchored, not up for merging
+    resolver.merge([SameEntity(name="Vodafone", ids=[ids["Vodafone"], ids["Vodafone Italia"]])])
+    graph = resolver.build()
 
     by_name = {e.name: e for e in graph.entities}
     assert graph.subject_id == by_name["Simone Bitti"].id == "e0000"
@@ -114,8 +120,74 @@ def test_resolver_merges_mentions_anchors_subject_and_validates_relations() -> N
     assert types == [
         ("WORKS_AT", "e0000", by_name["Vodafone"].id)
     ]  # invalid direction dropped, contradiction resolved
-    assert graph.entity_vectors.shape == (len(graph.entities), vectors.shape[1])
-    assert set(graph.chunk_entities["c2"]) >= {"e0000"}
+    assert set(graph.chunk_entities["c2"]) >= {"e0000", by_name["Vodafone"].id}
+
+
+@pytest.mark.parametrize(
+    ("a", "b", "merges"),
+    [
+        ("Neo4j Certified Professional", "Neo4j 5 Certified Professional", True),
+        ("Cypher Fundamentals", "Neo4j Cypher Fundamentals", True),
+        ("OAuth 2.0", "OAuth2 protocol", True),
+        ("Bot Framework 3", "Bot Framework 4", False),
+        ("GPT-4.1", "GPT-4", False),
+    ],
+)
+def test_names_with_contradicting_versions_never_merge(a: str, b: str, merges: bool) -> None:
+    resolver = EntityResolver("Simone Bitti")
+    resolver.add("c1", [ExtractedEntity(name=n, type="Technology", description="") for n in (a, b)], [])
+    resolver.merge([SameEntity(name=a, ids=list(listing_ids(resolver).values()))])
+    assert len(resolver.build().entities) == (1 if merges else 2)
+
+
+def test_resolver_applies_the_duplicates_found_by_the_llm() -> None:
+    def entity(name: str, type_: str) -> ExtractedEntity:
+        return ExtractedEntity(name=name, type=type_, description=f"About {name}.")
+
+    def relation(source: str, type_: str, target: str) -> ExtractedRelation:
+        return ExtractedRelation(source=source, type=type_, target=target, description="", period=None)
+
+    resolver = EntityResolver("Simone Bitti")
+    repo, letter = "azure-devops-skillflow", "SkillFlow"
+    resolver.add(
+        "c1",
+        [entity(repo, "PersonalProject"), entity("RAG", "Concept"), entity("Bot Framework 3", "Framework")],
+        [relation("Simone Bitti", "BUILT", repo), relation(repo, "IMPLEMENTS", "RAG")],
+    )
+    resolver.add("c2", [entity(repo, "PersonalProject"), entity("Simone Bitti", "Person")], [])
+    resolver.add(
+        "c3",
+        [
+            entity(letter, "PersonalProject"),
+            entity("Retrieval-augmented generation", "Concept"),
+            entity("Bot Framework 4", "Framework"),
+            entity("Simone Bitti", "Person"),
+        ],
+        [
+            relation("Simone Bitti", "BUILT", letter),
+            relation(letter, "IMPLEMENTS", "Retrieval-augmented generation"),
+        ],
+    )
+    ids = listing_ids(resolver)
+    resolver.merge(
+        [
+            SameEntity(name=letter, ids=[ids[repo], ids[letter]]),
+            SameEntity(name="Not one of the names", ids=[ids["RAG"], ids["Retrieval-augmented generation"]]),
+            SameEntity(name="Bot Framework", ids=[ids["Bot Framework 3"], ids["Bot Framework 4"]]),
+            SameEntity(name="RAG", ids=[ids["RAG"], 999, -1]),
+        ]
+    )
+    graph = resolver.build()
+
+    by_name = {e.name: e for e in graph.entities}
+    assert set(by_name) == {"Simone Bitti", letter, "RAG", "Bot Framework 3", "Bot Framework 4"}
+    project = by_name[letter]  # the name chosen by the LLM wins over the more frequent one
+    assert project.aliases == [repo] and project.chunk_ids == ["c1", "c2", "c3"]
+    assert [(r.type, r.target, r.chunk_ids) for r in graph.relations] == [
+        ("BUILT", project.id, ["c1", "c3"]),
+        ("IMPLEMENTS", by_name["RAG"].id, ["c1", "c3"]),
+    ]
+    assert all(project.id in graph.chunk_entities[c] for c in ("c1", "c2", "c3"))
 
 
 def test_bundle_roundtrip(tmp_path: Path, bundle) -> None:

@@ -103,9 +103,12 @@ subfolders if you like. Supported formats are `.pdf`, `.docx`, `.md` and `.txt`.
    situates the chunk in its document (contextual retrieval), plus the entities and relations it
    mentions. Both must fit the ontology in `askmycv/ontology.py`: 23 entity types and 20 relation
    types with allowed source and target types.
-6. **Resolve entities.** Names are normalized, aliases merged ("AKS" and "Azure Kubernetes
-   Service" are one entity), duplicates joined with union-find, and every mention of the person
-   is anchored to one subject node.
+6. **Resolve entities**, so that each thing is one node whatever the sources call it. Names are
+   normalized and known aliases merged ("AKS" and "Azure Kubernetes Service"). Then one LLM call
+   reads the whole entity list and groups what no spelling rule catches: acronyms, translations,
+   a repository and its project, a name with and without its vendor. Names with contradicting
+   version numbers ("Bot Framework 3" and "Bot Framework 4") never merge. The other names are kept
+   as aliases, and every mention of the person is anchored to one subject node.
 7. **Embed** the contextual chunks and the entity names (`text-embedding-3-large`, 1536
    dimensions, stored as float16).
 8. **Synthesize the profile**: headline, summary, experience, education, skills, languages,

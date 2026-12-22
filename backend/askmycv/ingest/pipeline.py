@@ -42,7 +42,7 @@ from ..llm import LLM, image_input
 from ..ontology import describe
 from ..textutils import Section, redact_emails, redact_phone_numbers, split_markdown
 from . import prompts
-from .resolve import EntityResolver, ExtractedEntity, ExtractedRelation
+from .resolve import Duplicates, EntityResolver, ExtractedEntity, ExtractedRelation
 
 log = logging.getLogger(__name__)
 M = TypeVar("M", bound=BaseModel)
@@ -241,6 +241,12 @@ class Ingestor:
         text = f'<document>\n{document.markdown[:40000]}\n</document>\n\n<chunk path="{section.breadcrumb}">\n{section.text}\n</chunk>'
         return await self._parse("chunk", ChunkAnalysis, instructions, text)
 
+    async def merge_duplicates(self, resolver: EntityResolver) -> None:
+        """One call over the whole entity list; with less effort the model overlooks some names."""
+        instructions = prompts.RESOLVE_ENTITIES.format(person=self.person)
+        found = await self._parse("resolve", Duplicates, instructions, resolver.listing(), effort="high")
+        resolver.merge(found.groups)
+
     # -- build ----------------------------------------------------------------------
 
     async def build(self) -> Bundle:
@@ -288,12 +294,12 @@ class Ingestor:
             resolver.add(chunk.id, analysis.entities, analysis.relations)
             chunks.append(chunk)
 
-        names = resolver.names()
-        name_vectors = await self._embed("entity-names", names) if names else None
-        graph = resolver.build(name_vectors)
+        await self.merge_duplicates(resolver)
+        graph = resolver.build()
         for chunk in chunks:
             chunk.entity_ids = graph.chunk_entities.get(chunk.id, [])
         chunk_vectors = await self._embed("chunks", [c.search_text for c in chunks])
+        entity_vectors = await self._embed("entity-names", [e.name for e in graph.entities])
         log.info("graph: %d entities, %d relations", len(graph.entities), len(graph.relations))
 
         sources = [
@@ -329,7 +335,7 @@ class Ingestor:
             entities=graph.entities,
             relations=graph.relations,
             chunk_vectors=chunk_vectors,
-            entity_vectors=graph.entity_vectors,
+            entity_vectors=entity_vectors,
             cv_pdf=self._public_cv(),
         )
 
