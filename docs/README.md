@@ -195,8 +195,7 @@ once from the Azure portal:
 | Storage account | private `knowledge` container holding `bundle.zip` |
 | Application Insights (optional) | logs, traces and metrics through OpenTelemetry |
 
-The web app reaches the models and the storage with its managed identity, and GitHub Actions signs
-in to Azure with OIDC, so no key or password is stored anywhere.
+The web app reaches the models and the storage with its managed identity, so it needs no key.
 
 ### One-time setup
 
@@ -217,49 +216,60 @@ in to Azure with OIDC, so no key or password is stored anywhere.
    | `APPLICATIONINSIGHTS_CONNECTION_STRING` | optional, from Application Insights |
 
    Add `AZURE_OPENAI_DEPLOYMENT` and `AZURE_OPENAI_EMBEDDING_DEPLOYMENT` only if your deployments
-   have other names. The deploy job sets the runtime, the startup command and the build settings.
-5. **GitHub sign-in.** Create an identity that only this repository's `production` environment
-   can use, and that can only deploy this web app:
-
-   ```bash
-   RG=<resource-group>
-   APP=<web-app-name>
-   az identity create -g "$RG" -n id-askmycv-github
-   az identity federated-credential create -g "$RG" --identity-name id-askmycv-github \
-     --name github-production --issuer https://token.actions.githubusercontent.com \
-     --subject repo:simonebittidev/AskMyCv:environment:production \
-     --audiences api://AzureADTokenExchange
-   az role assignment create --role "Website Contributor" \
-     --assignee-object-id "$(az identity show -g "$RG" -n id-askmycv-github --query principalId -o tsv)" \
-     --assignee-principal-type ServicePrincipal \
-     --scope "$(az webapp show -g "$RG" -n "$APP" --query id -o tsv)"
-   ```
-
-   Then add these repository variables under *Settings → Secrets and variables → Actions →
-   Variables*:
-
-   | Variable | Value |
-   |---|---|
-   | `AZURE_CLIENT_ID` | `az identity show -g "$RG" -n id-askmycv-github --query clientId -o tsv` |
-   | `AZURE_TENANT_ID` | `az account show --query tenantId -o tsv` |
-   | `AZURE_SUBSCRIPTION_ID` | `az account show --query id -o tsv` |
-   | `AZURE_RESOURCE_GROUP` | the web app's resource group |
-   | `AZURE_WEBAPP_NAME` | the web app's name |
+   have other names. The pipeline sets the runtime, the startup command and the build settings.
+5. **Azure Pipelines.** In Azure DevOps create a pipeline for this repository from the existing
+   `azure-pipelines.yml`. Its variables name the web app, the Azure service connection and the
+   environment: change them if yours differ.
 
 ### Deploy
 
-`.github/workflows/ci.yml` runs on every push and pull request. It lints and tests the backend,
-then type-checks and builds the web app. On `main`, once the variables above exist, its `deploy`
-job:
+`azure-pipelines.yml` runs in Azure Pipelines on every push to `main`, never for a pull request:
 
-1. packages `backend/askmycv`, the static web app and a `requirements.txt` exported from
-   `backend/uv.lock` into one zip;
-2. sets the web app's runtime to Python 3.13, its startup command (uvicorn on port 8000) and its
-   build settings;
-3. deploys the zip: App Service installs the requirements and restarts the app;
-4. checks that `/healthz` answers.
+1. it exports a `requirements.txt` from `backend/uv.lock`, builds the web app and packages both with
+   `backend/askmycv` into one zip;
+2. it sets the web app's runtime to Python 3.13, its startup command (uvicorn on port 8000) and its
+   build settings, which must be in place before the upload;
+3. it deploys the zip: App Service installs the requirements and restarts the app;
+4. it checks that `/healthz` answers.
 
-To redeploy without a change, run the *CI* workflow on `main` from the *Actions* tab.
+To redeploy without a change, run the pipeline by hand in Azure DevOps.
+
+`.github/workflows/ci.yml` runs on GitHub on every push and pull request. It lints and tests the
+backend, then type-checks and builds the web app. Its `deploy` job does the same deployment from
+GitHub Actions, and is skipped until the variables below exist. Use only one of the two.
+
+<details>
+<summary>Deploying from GitHub Actions instead</summary>
+
+Create an identity that only this repository's `production` environment can use, and that can only
+deploy this web app:
+
+```bash
+RG=<resource-group>
+APP=<web-app-name>
+az identity create -g "$RG" -n id-askmycv-github
+az identity federated-credential create -g "$RG" --identity-name id-askmycv-github \
+  --name github-production --issuer https://token.actions.githubusercontent.com \
+  --subject repo:simonebittidev/AskMyCv:environment:production \
+  --audiences api://AzureADTokenExchange
+az role assignment create --role "Website Contributor" \
+  --assignee-object-id "$(az identity show -g "$RG" -n id-askmycv-github --query principalId -o tsv)" \
+  --assignee-principal-type ServicePrincipal \
+  --scope "$(az webapp show -g "$RG" -n "$APP" --query id -o tsv)"
+```
+
+Then add these repository variables under *Settings → Secrets and variables → Actions →
+Variables*:
+
+| Variable | Value |
+|---|---|
+| `AZURE_CLIENT_ID` | `az identity show -g "$RG" -n id-askmycv-github --query clientId -o tsv` |
+| `AZURE_TENANT_ID` | `az account show --query tenantId -o tsv` |
+| `AZURE_SUBSCRIPTION_ID` | `az account show --query id -o tsv` |
+| `AZURE_RESOURCE_GROUP` | the web app's resource group |
+| `AZURE_WEBAPP_NAME` | the web app's name |
+
+</details>
 
 ### Knowledge
 
@@ -289,9 +299,9 @@ Once the records are validated, App Service issues the free certificate and bind
 
 | Symptom | Fix |
 |---|---|
-| The `deploy` job is skipped | The repository variable `AZURE_WEBAPP_NAME` is missing. |
+| GitHub's `deploy` job is skipped | The repository variable `AZURE_WEBAPP_NAME` is missing. |
 | `azure/login` finds no matching federated identity record | The federated credential's subject must be `repo:simonebittidev/AskMyCv:environment:production`. |
-| The smoke test fails, or the site shows "Application Error" | Read the build log under *Deployment Center → Logs* and the startup log in *Log stream*. |
+| The last step of the pipeline fails, or the site shows "Application Error" | Read the build log under *Deployment Center → Logs* and the startup log in *Log stream*. |
 | `401` "Key based authentication is disabled" | Remove `AZURE_OPENAI_API_KEY`: the resource accepts only Entra ID. |
 | `403` from the models or the storage | Check the role assignments of steps 2 and 3. New assignments take a few minutes to apply. |
 | The site answers `503` | No knowledge bundle yet: run `uv run askmycv ingest --upload`. |

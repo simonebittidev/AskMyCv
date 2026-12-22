@@ -1,10 +1,11 @@
-# Python to Linux Web App on Azure
-# Build your Python project and deploy it to Azure as a Linux Web App.
-# Change python version to one thats appropriate for your application.
-# https://docs.microsoft.com/azure/devops/pipelines/languages/python
+# Build Ask My CV and deploy it to Azure App Service (Linux).
+# Setup of the web app, the models and the storage: docs/README.md, "Azure".
 
 trigger:
 - main
+
+# Without this line every pull request would be deployed too
+pr: none
 
 variables:
   # Azure Resource Manager connection created during pipeline creation
@@ -19,10 +20,8 @@ variables:
   # Environment name
   environmentName: 'AskMyCv'
 
-  # Project root folder. Point to the folder containing manage.py file.
-  projectRoot: $(System.DefaultWorkingDirectory)
-
-  pythonVersion: '3.11'
+  pythonVersion: '3.13'
+  nodeVersion: '26.x'
 
 stages:
 - stage: Build
@@ -37,25 +36,30 @@ stages:
         versionSpec: '$(pythonVersion)'
       displayName: 'Use Python $(pythonVersion)'
 
-    - script: |
-        python -m venv antenv
-        source antenv/bin/activate
-        python -m pip install --upgrade pip
-        pip install setup
-        pip install -r requirements.txt
-      workingDirectory: $(projectRoot)
-      displayName: "Install requirements"
-
-    - task: ArchiveFiles@2
-      displayName: 'Archive files'
+    - task: UseNode@1
       inputs:
-        rootFolderOrFile: '$(projectRoot)'
-        includeRootFolder: false
-        archiveType: zip
-        archiveFile: $(Build.ArtifactStagingDirectory)/$(Build.BuildId).zip
-        replaceExistingArchive: true
+        version: '$(nodeVersion)'
+      displayName: 'Use Node.js $(nodeVersion)'
 
-    - upload: $(Build.ArtifactStagingDirectory)/$(Build.BuildId).zip
+    # The repository locks its dependencies in backend/uv.lock; App Service needs a requirements.txt
+    - script: |
+        set -e
+        python -m pip install uv
+        uv export --frozen --no-dev --no-emit-project --output-file ../requirements.txt
+      workingDirectory: backend
+      displayName: 'Export requirements.txt'
+
+    - script: |
+        set -e
+        npm ci --no-audit --no-fund
+        npm run build
+      workingDirectory: web
+      displayName: 'Build the web app'
+
+    - script: zip -qr "$(Build.ArtifactStagingDirectory)/app.zip" requirements.txt backend/askmycv web/out
+      displayName: 'Archive files'
+
+    - upload: $(Build.ArtifactStagingDirectory)/app.zip
       displayName: 'Upload package'
       artifact: drop
 
@@ -73,14 +77,36 @@ stages:
         deploy:
           steps:
 
-          - task: UsePythonVersion@0
+          # App Service installs requirements.txt during the deployment, but only if the build setting
+          # is already there: AzureWebApp@1 would apply it after the upload.
+          - task: AzureCLI@2
+            displayName: 'Configure the web app'
             inputs:
-              versionSpec: '$(pythonVersion)'
-            displayName: 'Use Python version'
+              azureSubscription: $(azureServiceConnectionId)
+              scriptType: bash
+              scriptLocation: inlineScript
+              inlineScript: |
+                set -euo pipefail
+                app="$(webAppName)"
+                group=$(az resource list --name "$app" --resource-type Microsoft.Web/sites --query "[0].resourceGroup" --output tsv)
+                az webapp config appsettings set --resource-group "$group" --name "$app" --output none \
+                  --settings SCM_DO_BUILD_DURING_DEPLOYMENT=true "FORWARDED_ALLOW_IPS=*"
+                az webapp config set --resource-group "$group" --name "$app" --output none \
+                  --linux-fx-version "PYTHON|$(pythonVersion)" \
+                  --startup-file "python -m uvicorn askmycv.api:create_app --factory --app-dir backend --host 0.0.0.0 --port 8000"
+                # new settings restart the deployment service: let it come back before the upload
+                sleep 30
 
           - task: AzureWebApp@1
             displayName: 'Deploy Azure Web App : AskMyCv'
+            retryCountOnTaskFailure: 2
             inputs:
               azureSubscription: $(azureServiceConnectionId)
+              appType: webAppLinux
               appName: $(webAppName)
-              package: $(Pipeline.Workspace)/drop/$(Build.BuildId).zip
+              package: $(Pipeline.Workspace)/drop/app.zip
+
+          - script: >-
+              curl --fail --silent --show-error --location --max-time 30
+              --retry 18 --retry-delay 10 --retry-all-errors "$(AppServiceApplicationUrl)/healthz"
+            displayName: 'Check that the app answers'

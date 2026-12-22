@@ -51,7 +51,7 @@ The 2026 version changes how each step runs:
 | Reranking | Local cross-encoder | LLM listwise rerank |
 | LLM | LangChain / LangGraph | Azure OpenAI v1 Responses API, structured outputs, keyless |
 | UI | Chat | Chat with citations and live steps, graph explorer, journey |
-| Infra | AKS, cert-manager, Azure DevOps | App Service, GitHub Actions with OIDC |
+| Infra | AKS, cert-manager, Azure DevOps | App Service, Azure Pipelines |
 
 Read [docs/README.md](docs/README.md) for the architecture, the API and operations.
 
