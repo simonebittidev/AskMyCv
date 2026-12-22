@@ -89,6 +89,10 @@ stages:
                 set -euo pipefail
                 app="$(webAppName)"
                 group=$(az resource list --name "$app" --resource-type Microsoft.Web/sites --query "[0].resourceGroup" --output tsv)
+                if [ -z "$group" ]; then
+                  echo "##vso[task.logissue type=error]Web app $app not found: the service connection must point to its subscription and resource group"
+                  exit 1
+                fi
                 az webapp config appsettings set --resource-group "$group" --name "$app" --output none \
                   --settings SCM_DO_BUILD_DURING_DEPLOYMENT=true "FORWARDED_ALLOW_IPS=*"
                 az webapp config set --resource-group "$group" --name "$app" --output none \

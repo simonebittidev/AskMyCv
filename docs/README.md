@@ -219,7 +219,8 @@ The web app reaches the models and the storage with its managed identity, so it 
    have other names. The pipeline sets the runtime, the startup command and the build settings.
 5. **Azure Pipelines.** In Azure DevOps create a pipeline for this repository from the existing
    `azure-pipelines.yml`. Its variables name the web app, the Azure service connection and the
-   environment: change them if yours differ.
+   environment: change them if yours differ. The connection must point to the subscription and the
+   resource group of the web app. Creating it takes the *Owner* role on that subscription.
 
 ### Deploy
 
@@ -235,41 +236,7 @@ The web app reaches the models and the storage with its managed identity, so it 
 To redeploy without a change, run the pipeline by hand in Azure DevOps.
 
 `.github/workflows/ci.yml` runs on GitHub on every push and pull request. It lints and tests the
-backend, then type-checks and builds the web app. Its `deploy` job does the same deployment from
-GitHub Actions, and is skipped until the variables below exist. Use only one of the two.
-
-<details>
-<summary>Deploying from GitHub Actions instead</summary>
-
-Create an identity that only this repository's `production` environment can use, and that can only
-deploy this web app:
-
-```bash
-RG=<resource-group>
-APP=<web-app-name>
-az identity create -g "$RG" -n id-askmycv-github
-az identity federated-credential create -g "$RG" --identity-name id-askmycv-github \
-  --name github-production --issuer https://token.actions.githubusercontent.com \
-  --subject repo:simonebittidev/AskMyCv:environment:production \
-  --audiences api://AzureADTokenExchange
-az role assignment create --role "Website Contributor" \
-  --assignee-object-id "$(az identity show -g "$RG" -n id-askmycv-github --query principalId -o tsv)" \
-  --assignee-principal-type ServicePrincipal \
-  --scope "$(az webapp show -g "$RG" -n "$APP" --query id -o tsv)"
-```
-
-Then add these repository variables under *Settings → Secrets and variables → Actions →
-Variables*:
-
-| Variable | Value |
-|---|---|
-| `AZURE_CLIENT_ID` | `az identity show -g "$RG" -n id-askmycv-github --query clientId -o tsv` |
-| `AZURE_TENANT_ID` | `az account show --query tenantId -o tsv` |
-| `AZURE_SUBSCRIPTION_ID` | `az account show --query id -o tsv` |
-| `AZURE_RESOURCE_GROUP` | the web app's resource group |
-| `AZURE_WEBAPP_NAME` | the web app's name |
-
-</details>
+backend, then type-checks and builds the web app. It does not deploy.
 
 ### Knowledge
 
@@ -299,9 +266,8 @@ Once the records are validated, App Service issues the free certificate and bind
 
 | Symptom | Fix |
 |---|---|
-| GitHub's `deploy` job is skipped | The repository variable `AZURE_WEBAPP_NAME` is missing. |
-| `azure/login` finds no matching federated identity record | The federated credential's subject must be `repo:simonebittidev/AskMyCv:environment:production`. |
 | The last step of the pipeline fails, or the site shows "Application Error" | Read the build log under *Deployment Center → Logs* and the startup log in *Log stream*. |
+| The pipeline says "Web app … not found" | The service connection points to another subscription or resource group than the web app's. |
 | `401` "Key based authentication is disabled" | Remove `AZURE_OPENAI_API_KEY`: the resource accepts only Entra ID. |
 | `403` from the models or the storage | Check the role assignments of steps 2 and 3. New assignments take a few minutes to apply. |
 | The site answers `503` | No knowledge bundle yet: run `uv run askmycv ingest --upload`. |

@@ -12,8 +12,7 @@ permissions:
 
 concurrency:
   group: ci-${{ github.ref }}
-  # superseded pull request runs are cancelled; a deployment on main always runs to the end
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  cancel-in-progress: true
 
 jobs:
   backend:
@@ -46,57 +45,3 @@ jobs:
       - run: npm ci --no-audit --no-fund
       - run: npm run typecheck
       - run: npm run build
-      - uses: actions/upload-artifact@v7.0.2
-        with:
-          name: web
-          path: web/out
-          retention-days: 1
-
-  # Deploys main to Azure App Service once the repository variables exist (docs/README.md, "Azure").
-  deploy:
-    needs: [backend, web]
-    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && vars.AZURE_WEBAPP_NAME != ''
-    runs-on: ubuntu-latest
-    environment:
-      name: production
-      url: ${{ steps.deploy.outputs.webapp-url }}
-    permissions:
-      contents: read
-      id-token: write # OIDC sign-in to Azure: no stored secret
-    env:
-      RESOURCE_GROUP: ${{ vars.AZURE_RESOURCE_GROUP }}
-      WEBAPP: ${{ vars.AZURE_WEBAPP_NAME }}
-    steps:
-      - uses: actions/checkout@v7.0.1
-      - uses: astral-sh/setup-uv@v10.4.2
-      - uses: actions/download-artifact@v8.0.2
-        with:
-          name: web
-          path: web/out
-      - name: Package the API, the web app and the locked requirements
-        run: |
-          (cd backend && uv export --frozen --no-dev --no-emit-project --output-file ../requirements.txt)
-          zip -qr app.zip requirements.txt backend/askmycv web/out -x '*/__pycache__/*'
-      - uses: azure/login@v3.1.0
-        with:
-          client-id: ${{ vars.AZURE_CLIENT_ID }}
-          tenant-id: ${{ vars.AZURE_TENANT_ID }}
-          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
-      - name: Configure the runtime
-        run: |
-          az webapp config set --resource-group "$RESOURCE_GROUP" --name "$WEBAPP" --output none \
-            --linux-fx-version "PYTHON|3.13" \
-            --startup-file "python -m uvicorn askmycv.api:create_app --factory --app-dir backend --host 0.0.0.0 --port 8000"
-          # Oryx installs requirements.txt during the deployment; uvicorn trusts the front end's
-          # X-Forwarded-* headers (only the App Service front end can reach the app)
-          az webapp config appsettings set --resource-group "$RESOURCE_GROUP" --name "$WEBAPP" --output none \
-            --settings SCM_DO_BUILD_DURING_DEPLOYMENT=true "FORWARDED_ALLOW_IPS=*"
-      - id: deploy
-        uses: azure/webapps-deploy@v3.0.8
-        with:
-          app-name: ${{ vars.AZURE_WEBAPP_NAME }}
-          package: app.zip
-      - name: Smoke test
-        env:
-          URL: ${{ steps.deploy.outputs.webapp-url }}
-        run: curl --fail --silent --show-error --max-time 30 --retry 18 --retry-delay 10 --retry-all-errors "$URL/healthz"
