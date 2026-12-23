@@ -27,7 +27,7 @@ class Settings(BaseSettings):
     # Sent as `reasoning.effort`; empty for models without reasoning support.
     azure_openai_reasoning_effort: str = "low"
 
-    # Knowledge bundle: a local file (dev) and/or a blob (prod, read with managed identity).
+    # Knowledge bundle: a file or, when it does not exist, a blob (read with managed identity).
     knowledge_path: Path = REPO_ROOT / "data" / "knowledge" / "bundle.zip"
     knowledge_blob_url: str = ""
     knowledge_refresh_seconds: int = 300

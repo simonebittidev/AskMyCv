@@ -32,8 +32,8 @@ flowchart LR
         A --> R["Entity resolution"] --> E["Embeddings + profile synthesis"]
     end
     Sources --> P
-    E --> B[("Knowledge bundle<br/>Azure Blob Storage")]
-    B -->|hot reload| API["FastAPI · App Service"]
+    E --> B[("Knowledge bundle<br/>one zip file")]
+    B -->|loaded in memory| API["FastAPI · App Service"]
     API --> UI["Next.js UI"]
 ```
 
@@ -45,7 +45,7 @@ The 2026 version changes how each step runs:
 |---|---|---|
 | Sources | CV PDF, GitHub READMEs | LinkedIn, all public GitHub repositories, local documents |
 | Entity resolution | Exact names, then name embeddings | Exact names, then one LLM call over the whole entity list |
-| Store | Neo4j Aura | One knowledge bundle in Blob Storage, in-memory index, hot reload |
+| Store | Neo4j Aura | One knowledge bundle, loaded into an in-memory index |
 | Retrieval | Vector + full-text + Cypher | Dense + BM25 + entity hints, RRF fusion, graph expansion |
 | Chunks | Raw text | Contextual chunks: an LLM situates each chunk in its document |
 | Reranking | Local cross-encoder | LLM listwise rerank |
@@ -70,16 +70,11 @@ Requirements: Python 3.13 with [uv](https://docs.astral.sh/uv/), Node.js 26 and 
    uv run askmycv ingest --dry-run
    ```
 
-3. Set up Azure once: the App Service, the models, the storage and the GitHub sign-in (see
+3. Set up Azure once: the App Service, the models and the pipeline (see
    [Azure](docs/README.md#azure)). From then on every push to `main` deploys the app.
-4. Put `AZURE_OPENAI_ENDPOINT` and `KNOWLEDGE_BLOB_URL` in `.env` (see [.env.example](.env.example)),
-   sign in with `az login`, then build the knowledge and publish it. The running app loads it
-   within five minutes, with no redeploy:
-
-   ```bash
-   cd backend
-   uv run askmycv ingest --upload
-   ```
+4. Put `AZURE_OPENAI_ENDPOINT` in `.env` (see [.env.example](.env.example)), sign in with
+   `az login`, then build the knowledge and copy it to the web app (see
+   [Knowledge](docs/README.md#knowledge)).
 
 To run locally, start `uv run askmycv serve --reload` in `backend/` (API on port 8000) and
 `npm install && npm run dev` in `web/` (UI on port 3000).

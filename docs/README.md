@@ -22,11 +22,10 @@ flowchart TB
         PRO --> BUN[("bundle.zip")]
     end
     Sources --> COL
-    BUN -->|askmycv upload| BLOB[("Blob Storage: knowledge/bundle.zip")]
     subgraph Azure["Azure App Service"]
-        API["FastAPI: /api/*, static web app"]
+        DISK[("Disk: /home/data/bundle.zip")] -->|read at startup| API["FastAPI: /api/*, static web app"]
     end
-    BLOB -->|ETag polling, hot swap| API
+    BUN -->|az webapp deploy| DISK
     API --> AOAI["Azure AI Foundry: chat + embedding models"]
 ```
 
@@ -114,7 +113,7 @@ subfolders if you like. Supported formats are `.pdf`, `.docx`, `.md` and `.txt`.
 8. **Synthesize the profile**: headline, summary, experience, education, skills, languages,
    credentials, motivations, contacts and projects. The web app's Journey page shows it.
 9. **Write the bundle** to `data/knowledge/bundle.zip`. With `--upload`, also upload it to
-   `KNOWLEDGE_BLOB_URL`.
+   `KNOWLEDGE_BLOB_URL`, if you keep it in a blob (see [Knowledge](#knowledge)).
 
 Every LLM and embedding call is cached on disk under `data/cache/`, keyed by a hash of its input.
 A new run only pays for what changed.
@@ -133,8 +132,7 @@ A new run only pays for what changed.
 | `vectors.npz` | float16 vectors of chunks and entity names |
 | `cv.pdf` | the public CV, when `documents.public_cv` is set |
 
-Blob versioning keeps the previous bundles. To roll back, promote an older version of
-`knowledge/bundle.zip` in the portal.
+Every ingestion overwrites the file. Keep a copy of the previous one if you may want to go back.
 
 ## Answering a question
 
@@ -185,17 +183,16 @@ In development `npm run dev` proxies `/api/*` to `ASKMYCV_API` (default `http://
 
 ## Azure
 
-The app runs on **Azure App Service** (Linux, Python 3.13). Next to it, three resources are created
-once from the Azure portal:
+The app runs on **Azure App Service** (Linux, Python 3.13). These resources are created once from the
+Azure portal:
 
 | Resource | Purpose |
 |---|---|
-| App Service (Linux, Python 3.13, plan B1 or higher) | runs the API and serves the web app |
+| App Service (Linux, Python 3.13, plan B1 or higher) | runs the API, serves the web app and keeps `bundle.zip` on its disk |
 | Azure AI Foundry or Azure OpenAI | the `gpt-5.4-mini` and `text-embedding-3-large` deployments |
-| Storage account | private `knowledge` container holding `bundle.zip` |
 | Application Insights (optional) | logs, traces and metrics through OpenTelemetry |
 
-The web app reaches the models and the storage with its managed identity, so it needs no key.
+The web app reaches the models with its managed identity, so it needs no key.
 
 ### One-time setup
 
@@ -204,20 +201,17 @@ The web app reaches the models and the storage with its managed identity, so it 
 2. **Models.** In an Azure AI Foundry (or Azure OpenAI) resource, deploy `gpt-5.4-mini` and
    `text-embedding-3-large`. In the resource's *Access control (IAM)*, give the role *Cognitive
    Services OpenAI User* to the web app's identity, and to yourself for the ingestion.
-3. **Storage.** Create a storage account without anonymous access, with a private container
-   `knowledge`. On the container, give *Storage Blob Data Reader* to the web app's identity and
-   *Storage Blob Data Contributor* to yourself.
-4. **Application settings.** In the web app, under *Environment variables*, add:
+3. **Application settings.** In the web app, under *Environment variables*, add:
 
    | Name | Value |
    |---|---|
    | `AZURE_OPENAI_ENDPOINT` | `https://<ai-resource>.openai.azure.com/` |
-   | `KNOWLEDGE_BLOB_URL` | `https://<account>.blob.core.windows.net/knowledge/bundle.zip` |
+   | `KNOWLEDGE_PATH` | `/home/data/bundle.zip` |
    | `APPLICATIONINSIGHTS_CONNECTION_STRING` | optional, from Application Insights |
 
    Add `AZURE_OPENAI_DEPLOYMENT` and `AZURE_OPENAI_EMBEDDING_DEPLOYMENT` only if your deployments
    have other names. The pipeline sets the runtime, the startup command and the build settings.
-5. **Azure Pipelines.** In Azure DevOps create a pipeline for this repository from the existing
+4. **Azure Pipelines.** In Azure DevOps create a pipeline for this repository from the existing
    `azure-pipelines.yml`. Its variables name the web app, the Azure service connection and the
    environment: change them if yours differ. The connection must point to the subscription and the
    resource group of the web app. Creating it takes the *Owner* role on that subscription.
@@ -241,15 +235,23 @@ backend, then type-checks and builds the web app. It does not deploy.
 ### Knowledge
 
 The knowledge is not built in CI, because the private sources live only on your machine. Put
-`AZURE_OPENAI_ENDPOINT` and `KNOWLEDGE_BLOB_URL` in the root `.env`, sign in with `az login`, then
-run in `backend/`:
+`AZURE_OPENAI_ENDPOINT` in the root `.env`, sign in with `az login`, then run in `backend/`:
 
 ```bash
-uv run askmycv ingest --upload
+uv run askmycv ingest
+az webapp deploy -g <resource-group> -n <web-app-name> --type static \
+  --src-path ../data/knowledge/bundle.zip --target-path /home/data/bundle.zip \
+  --restart true --track-status false
 ```
 
-The web app checks the blob every five minutes and swaps the new bundle in without a restart. Run
-the command again whenever the sources change.
+The second command copies the bundle to the web app's disk and restarts the app, which reads it at
+startup. Deployments of the app leave that folder alone. Run both commands again whenever the
+sources change.
+
+To publish without a restart, keep the bundle in a private blob instead. Set `KNOWLEDGE_BLOB_URL` in
+`.env` and in the web app, where it replaces `KNOWLEDGE_PATH`. Give *Storage Blob Data Reader* to the
+web app's identity and *Storage Blob Data Contributor* to yourself, then run
+`uv run askmycv ingest --upload`. The web app checks the blob every five minutes.
 
 ### Custom domain
 
@@ -269,8 +271,8 @@ Once the records are validated, App Service issues the free certificate and bind
 | The last step of the pipeline fails, or the site shows "Application Error" | Read the build log under *Deployment Center → Logs* and the startup log in *Log stream*. |
 | The pipeline says "Web app … not found" | The service connection points to another subscription or resource group than the web app's. |
 | `401` "Key based authentication is disabled" | Remove `AZURE_OPENAI_API_KEY`: the resource accepts only Entra ID. |
-| `403` from the models or the storage | Check the role assignments of steps 2 and 3. New assignments take a few minutes to apply. |
-| The site answers `503` | No knowledge bundle yet: run `uv run askmycv ingest --upload`. |
+| `403` from the models | Check the role assignment of step 2. A new assignment takes a few minutes to apply. |
+| The site answers `503` | No knowledge bundle on the disk: copy it (see [Knowledge](#knowledge)) and check `KNOWLEDGE_PATH`. |
 
 ## Local development
 
@@ -306,7 +308,8 @@ Environment variables (see [.env.example](../.env.example)):
 | `AZURE_OPENAI_EMBEDDING_DEPLOYMENT` | API, ingestion | embedding deployment |
 | `AZURE_OPENAI_EMBEDDING_DIMENSIONS` | ingestion | vector size, default 1536 |
 | `AZURE_OPENAI_REASONING_EFFORT` | API, ingestion | default `low` |
-| `KNOWLEDGE_BLOB_URL` | API, ingestion | blob of the bundle |
+| `KNOWLEDGE_PATH` | API, ingestion | file of the bundle, default `data/knowledge/bundle.zip` |
+| `KNOWLEDGE_BLOB_URL` | API, ingestion | optional: blob of the bundle, read when that file does not exist |
 | `GITHUB_TOKEN` | ingestion | optional GitHub token |
 | `LINKEDIN_ACCESS_TOKEN` | ingestion | optional LinkedIn DMA token |
 | `APPLICATIONINSIGHTS_CONNECTION_STRING` | API | telemetry |

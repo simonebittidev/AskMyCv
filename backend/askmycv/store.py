@@ -1,7 +1,7 @@
-"""Where the knowledge bundle lives: a local file in development, Azure Blob Storage in Azure.
+"""Where the knowledge bundle lives: a file, or a blob in Azure Blob Storage when there is no file.
 
-The API polls the blob ETag and hot-swaps the in-memory index when a new bundle is
-uploaded, so refreshing the knowledge never needs a redeploy.
+The API reads the file at startup. It polls the ETag of the blob instead, and hot-swaps the
+in-memory index when a new bundle is uploaded.
 """
 
 from __future__ import annotations
@@ -19,7 +19,7 @@ log = logging.getLogger(__name__)
 class KnowledgeStore:
     def __init__(self, settings: Settings) -> None:
         self._path: Path = settings.knowledge_path
-        # a local bundle (development, after `askmycv ingest`) wins over the blob; containers never have one
+        # the file wins over the blob
         self._blob_url = "" if self._path.exists() else settings.knowledge_blob_url
         self._interval = settings.knowledge_refresh_seconds
         self._etag: str | None = None

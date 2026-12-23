@@ -1,5 +1,5 @@
 # Build Ask My CV and deploy it to Azure App Service (Linux).
-# Setup of the web app, the models and the storage: docs/README.md, "Azure".
+# Setup of the web app and the models: docs/README.md, "Azure".
 
 trigger:
 - main

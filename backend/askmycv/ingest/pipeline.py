@@ -437,7 +437,7 @@ async def run_ingestion(
     print(f"Bundle written to {settings.knowledge_path}: {bundle.manifest.counts}")
     if upload:
         if not settings.knowledge_blob_url:
-            raise RuntimeError("KNOWLEDGE_BLOB_URL is not set: run `azd env get-values` after provisioning")
+            raise RuntimeError("KNOWLEDGE_BLOB_URL is not set")
         from ..store import upload_bundle
 
         upload_bundle(settings.knowledge_path, settings.knowledge_blob_url)
