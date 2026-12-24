@@ -197,7 +197,8 @@ The web app reaches the models with its managed identity, so it needs no key.
 ### One-time setup
 
 1. **Web app.** In the App Service turn on *Identity → System assigned*. Under *Configuration*
-   turn on *Always on*, and under *Health check* set the path `/healthz`.
+   turn on *Always on*, and under *Health check* set the path `/healthz`. Under *App Service logs*
+   set *Application logging* to *File System*: without it, startup errors are not recorded.
 2. **Models.** In an Azure AI Foundry (or Azure OpenAI) resource, deploy `gpt-5.4-mini` and
    `text-embedding-3-large`. In the resource's *Access control (IAM)*, give the role *Cognitive
    Services OpenAI User* to the web app's identity, and to yourself for the ingestion.

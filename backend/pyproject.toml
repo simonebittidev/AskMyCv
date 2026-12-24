@@ -9,6 +9,8 @@ dependencies = [
     "openai>=3.74",
     "azure-identity>=1.27",
     "azure-storage-blob>=12.31",
+    # the async Azure clients need it, but do not install it themselves
+    "aiohttp>=3.14",
     "azure-monitor-opentelemetry>=1.8",
     "numpy>=2.3",
     "pydantic>=2.14",

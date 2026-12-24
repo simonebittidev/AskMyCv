@@ -98,6 +98,8 @@ stages:
                 az webapp config set --resource-group "$group" --name "$app" --output none \
                   --linux-fx-version "PYTHON|$(pythonVersion)" \
                   --startup-file "python -m uvicorn askmycv.api:create_app --factory --app-dir backend --host 0.0.0.0 --port 8000"
+                host=$(az webapp show --resource-group "$group" --name "$app" --query defaultHostName --output tsv)
+                echo "##vso[task.setvariable variable=appUrl]https://$host"
                 # new settings restart the deployment service: let it come back before the upload
                 sleep 30
 
@@ -111,6 +113,6 @@ stages:
               package: $(Pipeline.Workspace)/drop/app.zip
 
           - script: >-
-              curl --fail --silent --show-error --location --max-time 30
-              --retry 18 --retry-delay 10 --retry-all-errors "$(AppServiceApplicationUrl)/healthz"
+              curl --fail --silent --show-error --max-time 30
+              --retry 18 --retry-delay 10 --retry-all-errors "$(appUrl)/healthz"
             displayName: 'Check that the app answers'
